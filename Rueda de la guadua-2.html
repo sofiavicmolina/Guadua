@@ -1,0 +1,795 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Rueda de la guadua</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+/*
+VOICE: museo de ciencias naturales para niños, curioso y tranquilo.
+IDEA: una rueda de exhibición sobre la guadua con una lupa de acetato rojo y una puerta central.
+PICTURE: la escena 3D a pantalla completa: rueda verde en su base café, lupa roja, puerta verde oscura.
+COLOUR and TYPE: verdes de guadual, rojo de acetato, café de madera; Poppins.
+LAYOUT: escena completa; título arriba a la izquierda, etapas descubiertas arriba a la derecha, ayuda abajo.
+*/
+:root{color-scheme:light dark;--ink:#1f2a18;--card:rgba(250,252,244,.92);--red:#d8242f;--green:#3f7a2c}
+:root[data-theme=dark]{--ink:#eef4e4;--card:rgba(22,30,18,.9)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--ink:#eef4e4;--card:rgba(22,30,18,.9)}}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;overflow:hidden;background:#dfe6d6;font:16px/1.5 Poppins,system-ui,sans-serif;color:var(--ink)}
+#c{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;outline:none}
+.hud{position:fixed;left:16px;right:16px;top:14px;display:flex;flex-wrap:wrap;gap:10px;align-items:flex-start;justify-content:space-between;pointer-events:none}
+.pill{pointer-events:auto;background:var(--card);backdrop-filter:blur(8px);border-radius:18px;padding:10px 16px;box-shadow:0 6px 20px rgba(20,40,10,.12)}
+h1{font:800 clamp(20px,3.2vw,30px)/1.05 Poppins,sans-serif;margin:0}
+.sub{font-size:14px;opacity:.8}
+.found{max-width:440px}
+.found .top{font-weight:700}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.chips span{font-size:13px;padding:3px 10px;border-radius:999px;border:1.5px solid var(--green);white-space:nowrap}
+.chips span.on{background:var(--green);color:#fff}
+button{font:700 15px Poppins,sans-serif;min-height:44px;padding:0 16px;border:0;border-radius:14px;background:var(--green);color:#fff;cursor:pointer}
+button.ghost{background:transparent;color:var(--ink);box-shadow:inset 0 0 0 2px var(--green)}
+.btns{display:flex;gap:8px;flex-wrap:wrap}
+button:focus-visible,#c:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+.help{position:fixed;left:50%;bottom:14px;transform:translateX(-50%);max-width:calc(100% - 32px);text-align:center;font-size:14px}
+@media(max-width:600px){.found{max-width:none;width:100%}}
+.hud{justify-content:center}
+.pill.title{background:#dcefcb;color:#2f6b25;text-align:center;box-shadow:0 6px 20px rgba(30,70,20,.18);padding:12px 26px}
+.pill.title .sub{opacity:.85}
+</style>
+</head>
+<body>
+<canvas id="c" tabindex="0" aria-label="Rueda de las etapas de la guadua. Flechas izquierda y derecha giran la lupa; Enter abre o cierra la puerta central."></canvas>
+<div class="hud">
+  <div class="pill title"><h1>Ciclo de vida de la guadua</h1><div class="sub">Gira la lupa roja sobre cada parte y abre la puerta del centro</div></div>
+</div>
+
+
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+{
+// ---------- Contenido (etapas de Guadua angustifolia) ----------
+const STAGES = [
+  { n: 1, name: 'Renuevo',        deg: 135,  draw: 'shoot',  fact: ['Brota del rizoma', 'con hojas caulinares'] },
+  { n: 2, name: 'Joven o viche',  deg: 45,   draw: 'young',  fact: ['Salen ramas laterales;', 'verde intenso'] },
+  { n: 3, name: 'Madura o hecha', deg: -45,  draw: 'mature', fact: ['Más de 3 años:', 'lista para cortar'] },
+  { n: 4, name: 'Seca',           deg: -135, draw: 'dry',    fact: ['Tallo amarillo:', 'seca a los 6-8 años'] }
+];
+const DOOR_TITLE = '¿Cómo aporta en el Ecosistema del CIAT?';
+const INSIDE_TITLE = 'La guadua';
+const INSIDE_BODY = 'La guadua protege el suelo de la erosión, regula el agua, captura CO₂ y brinda refugio a diferentes animales, favoreciendo la biodiversidad y el equilibrio ecológico del CIAT.';
+
+// Tintas: el filtro rojo deja pasar solo el rojo. Lo rojo desaparece; lo celeste y lo verde oscuro se ven oscuros.
+const BG = '#e2f0c4', DARK = '#2f5d1e', HIDDEN = '#bfe6f0';
+// Círculo de información: rosado y rojo (desaparecen bajo el filtro), con el texto encima
+const CIRCLE_FILL = '#ffc9d0', CIRCLE_RING = '#ff5a6e', TEXT_RED = '#ff2a3d', CIRCLE_R = 215;
+
+// ---------- Medidas ----------
+const R = 0.6, DOOR_R = 0.2, L = 0.40, LR = 0.14;
+const TEX = 2048, PXM = TEX / (2 * R);
+const toPx = (x, y) => [TEX / 2 + x * PXM, TEX / 2 - y * PXM];
+
+try { await Promise.race([Promise.all(['800 60px Poppins', '700 30px Poppins', '600 30px Poppins', '400 30px Poppins'].map(f => document.fonts.load(f))), new Promise(r => setTimeout(r, 2000))]); } catch (e) {}
+const rng = s => () => { s |= 0; s = s + 0x6D2B79F5 | 0; let t = Math.imul(s ^ s >>> 15, 1 | s); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+function wrap(ctx, text, maxW) {
+  const words = text.split(/\s+/), lines = []; let line = '';
+  for (const w of words) { const t = line ? line + ' ' + w : w; if (ctx.measureText(t).width > maxW && line) { lines.push(line); line = w; } else line = t; }
+  if (line) lines.push(line); return lines;
+}
+
+// ---------- Dibujos escondidos de la guadua ----------
+function leaf(g, x, y, ang, len = 26) { g.save(); g.translate(x, y); g.rotate(ang); g.beginPath(); g.ellipse(0, -len / 2, 6, len / 2, 0, 0, 7); g.stroke(); g.restore(); }
+function culm(g, w, top, bottom, gap, bend = 0) {
+  g.beginPath(); g.moveTo(-w, bottom); g.quadraticCurveTo(-w, (top + bottom) / 2, -w + bend, top); g.stroke();
+  g.beginPath(); g.moveTo(w, bottom); g.quadraticCurveTo(w, (top + bottom) / 2, w + bend, top); g.stroke();
+  for (let y = bottom - gap; y > top + 8; y -= gap) { const t = (bottom - y) / (bottom - top), dx = bend * t * t; g.beginPath(); g.moveTo(-w - 3 + dx, y); g.lineTo(w + 3 + dx, y); g.stroke(); }
+}
+// --- estilo de ilustración: tierra con raíces, nudos y hojas alargadas rellenas ---
+function soil(g, w) {
+  g.beginPath(); g.moveTo(-w, 96); g.bezierCurveTo(-w * 0.6, 80, w * 0.6, 80, w, 96); g.closePath(); g.fill();
+  for (let k = 0; k < 14; k++) { const x = -w + 8 + ((k * 37) % (2 * w - 16)); g.beginPath(); g.arc(x, 98 + (k % 3) * 2, 2.2, 0, 7); g.fill(); }
+}
+function roots(g, spread) {
+  const lw = g.lineWidth; g.lineWidth = lw * 0.6;
+  [-1, -0.55, -0.15, 0.2, 0.6, 1].forEach((s, i) => {
+    const ex = s * spread, ey = 118 + (i % 2) * 6;
+    g.beginPath(); g.moveTo(s * 10, 92); g.quadraticCurveTo(s * spread * 0.4, 106, ex, ey); g.stroke();
+    g.beginPath(); g.moveTo(s * spread * 0.55, 108); g.lineTo(s * spread * 0.55 + 8, 120); g.moveTo(ex * 0.8, ey - 3); g.lineTo(ex * 0.8 - 6 * s, ey + 6); g.stroke();
+  });
+  g.lineWidth = lw;
+}
+function lf(g, x, y, ang, len = 30, w = 6) {
+  g.save(); g.translate(x, y); g.rotate(ang);
+  g.beginPath(); g.moveTo(0, 0); g.quadraticCurveTo(w, -len * 0.45, 0, -len); g.quadraticCurveTo(-w, -len * 0.45, 0, 0); g.fill();
+  g.restore();
+}
+function fan(g, x, y, dir, n = 4, len = 28) { for (let k = 0; k < n; k++) lf(g, x, y, dir * (0.5 + k * 0.42) - (dir < 0 ? 0 : 0), len - k * 2, 5.5); }
+function stalk(g, x0, bottom, top, w, gap, lean = 0) {
+  const X = t => x0 + lean * t * t;
+  g.beginPath(); g.moveTo(x0 - w, bottom); g.quadraticCurveTo(x0 - w, (bottom + top) / 2, X(1) - w * 0.7, top); g.stroke();
+  g.beginPath(); g.moveTo(x0 + w, bottom); g.quadraticCurveTo(x0 + w, (bottom + top) / 2, X(1) + w * 0.7, top); g.stroke();
+  const nodes = [];
+  for (let y = bottom - gap; y > top + 6; y -= gap) {
+    const t = (bottom - y) / (bottom - top), cx = X(t);
+    g.beginPath(); g.moveTo(cx - w - 2.5, y); g.lineTo(cx + w + 2.5, y); g.stroke();
+    g.beginPath(); g.moveTo(cx - w - 2.5, y + 3); g.lineTo(cx + w + 2.5, y + 3); g.stroke();
+    nodes.push([cx, y, w]);
+  }
+  return nodes;
+}
+function twig(g, x, y, dir, len, leaves = 4, droop = 0) {
+  const lw = g.lineWidth; g.lineWidth = lw * 0.55;
+  const ex = x + dir * len, ey = y - len * (0.55 - droop);
+  g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(x + dir * len * 0.5, y - len * 0.2, ex, ey); g.stroke();
+  g.lineWidth = lw;
+  for (let k = 0; k < leaves; k++) {
+    const a = dir * (0.6 + k * 0.45) + droop * dir * 1.4;
+    lf(g, ex, ey, a, 30 - k * 2.5, 5.5);
+  }
+}
+const DRAW = {
+  // Etapa 1 – renuevo: brote cónico cubierto de vainas, saliendo de la tierra
+  shoot(g) {
+    roots(g, 62); soil(g, 72);
+    g.beginPath(); g.moveTo(-24, 86); g.bezierCurveTo(-26, 30, -12, -30, 0, -62); g.bezierCurveTo(12, -30, 26, 30, 24, 86); g.stroke();
+    for (let k = 0; k < 6; k++) {
+      const y = 74 - k * 22, w = 23 - k * 3.4;
+      g.beginPath(); g.moveTo(-w, y); g.quadraticCurveTo(-w * 0.2, y - 18, w * 0.15, y - 30); g.stroke();
+      g.beginPath(); g.moveTo(w, y - 6); g.quadraticCurveTo(w * 0.4, y - 16, 0, y - 22); g.stroke();
+    }
+    g.beginPath(); g.moveTo(0, -62); g.quadraticCurveTo(4, -74, 10, -84); g.stroke();
+    lf(g, 0, -60, -0.25, 24, 4);
+  },
+  // Etapa 2 – joven o viche: tallo alto envuelto en vainas, con las primeras ramitas arriba
+  young(g) {
+    roots(g, 66); soil(g, 72);
+    g.beginPath(); g.moveTo(-15, 86); g.bezierCurveTo(-15, 20, -9, -60, -2, -112); g.moveTo(15, 86); g.bezierCurveTo(15, 20, 9, -60, 2, -112); g.stroke();
+    for (let k = 0; k < 7; k++) {
+      const y = 74 - k * 26, w = 15 - k * 1.5;
+      g.beginPath(); g.moveTo(-w, y); g.quadraticCurveTo(0, y - 10, w, y - 22); g.stroke();
+    }
+    g.beginPath(); g.moveTo(0, -112); g.lineTo(0, -128); g.stroke();
+    twig(g, -6, -96, -1, 30, 2); twig(g, 6, -84, 1, 34, 3); twig(g, -6, -70, -1, 26, 2); twig(g, 3, -118, 1, 18, 2);
+  },
+  // Etapa 3 – madura o hecha: dos tallos con nudos y ramas llenas de hojas
+  mature(g) {
+    roots(g, 74); soil(g, 82);
+    const a = stalk(g, -18, 88, -122, 9, 24, 4), b = stalk(g, 18, 88, -104, 8, 23, -4);
+    a.filter((n, i) => i >= 3).forEach(([x, y, w], i) => twig(g, x - w, y, -1, 30 + i * 2, 4));
+    b.filter((n, i) => i >= 3).forEach(([x, y, w], i) => twig(g, x + w, y, 1, 30 + i * 2, 4));
+    fan(g, -14, -122, -1, 3, 26); fan(g, 16, -104, 1, 3, 24);
+  },
+  // Etapa 4 – seca: grupo de tallos inclinados con pocas hojas caídas
+  dry(g) {
+    roots(g, 78); soil(g, 86);
+    const s = [stalk(g, -30, 88, -96, 7, 22, -16), stalk(g, -8, 88, -120, 8, 24, 6), stalk(g, 14, 88, -108, 8, 23, 14), stalk(g, 34, 88, -80, 7, 21, 22)];
+    twig(g, -38, -60, -1, 26, 2, 0.9); twig(g, 4, -90, 1, 24, 2, 0.9); twig(g, 30, -70, 1, 22, 1, 0.9); twig(g, -10, -40, -1, 22, 1, 0.9);
+    [[-62, 90, 1.6], [52, 92, -1.5], [-44, 94, 1.3]].forEach(([x, y, a]) => lf(g, x, y, a, 22, 5));
+    [[-8, 30], [14, 10]].forEach(([x, y]) => { g.beginPath(); g.moveTo(x, y); g.lineTo(x + 3, y + 10); g.lineTo(x - 1, y + 18); g.stroke(); });
+  }
+};
+const DRAW_OLD = {
+  shoot(g) {},
+  young(g) {
+    g.beginPath(); g.moveTo(-90, 100); g.lineTo(90, 100); g.stroke();
+    culm(g, 10, -110, 100, 30);
+    [[-50, -1], [-80, 1], [-20, 1]].forEach(([y, s]) => {
+      g.beginPath(); g.moveTo(s * 12, y); g.quadraticCurveTo(s * 40, y - 10, s * 58, y - 24); g.stroke();
+      leaf(g, s * 58, y - 24, s * 0.9); leaf(g, s * 46, y - 16, s * 0.3); leaf(g, s * 58, y - 24, s * 1.8, 22);
+    });
+  },
+  mature(g) {
+    g.beginPath(); g.moveTo(-90, 100); g.lineTo(90, 100); g.stroke();
+    culm(g, 13, -115, 100, 26);
+    [[-100, 1], [-88, -1], [-64, 1], [-52, -1], [-30, 1], [-16, -1]].forEach(([y, s]) => {
+      g.beginPath(); g.moveTo(s * 15, y); g.quadraticCurveTo(s * 50, y - 12, s * 74, y - 26); g.stroke();
+      leaf(g, s * 74, y - 26, s * 1.0); leaf(g, s * 60, y - 20, s * 0.4); leaf(g, s * 74, y - 26, s * 1.9, 22); leaf(g, s * 40, y - 12, s * 2.2, 20);
+    });
+    [[-4, 60], [5, 36], [-6, 14], [6, 70]].forEach(([x, y]) => { g.beginPath(); g.arc(x, y, 4, 0, 7); g.stroke(); });
+  },
+  dry(g) {
+    g.beginPath(); g.moveTo(-90, 100); g.lineTo(90, 100); g.stroke();
+    culm(g, 13, -100, 100, 28, 34);
+    g.beginPath(); g.moveTo(30, -96); g.quadraticCurveTo(54, -110, 64, -86); g.stroke();
+    leaf(g, 64, -86, 2.6, 24); leaf(g, 24, -60, 2.2, 22);
+    leaf(g, -50, 92, 1.4, 22); leaf(g, 60, 94, -1.3, 20);
+    [[-4, 70], [2, 30], [-6, -10]].forEach(([x, y]) => { g.beginPath(); g.moveTo(x, y); g.lineTo(x + 4, y + 12); g.lineTo(x - 2, y + 22); g.stroke(); });
+  }
+};
+
+// ---------- Ilustraciones estilo lámina (tierra, raíces, nudos y hojas) ----------
+function soil2(g, w) {
+  g.beginPath(); g.moveTo(-w, 92); g.bezierCurveTo(-w * 0.55, 76, w * 0.55, 76, w, 92); g.closePath(); g.fill();
+  for (let k = 0; k < 10; k++) { const x = -w + 10 + ((k * 41) % (2 * w - 20)); g.beginPath(); g.arc(x, 95 + (k % 3) * 2, 1.8, 0, 7); g.fill(); }
+}
+function roots2(g, spread) {
+  const lw = g.lineWidth; g.lineWidth = lw * 0.5;
+  [-1, -0.6, -0.25, 0.1, 0.45, 0.85].forEach((s, i) => {
+    const ex = s * spread, ey = 112 + (i % 3) * 4;
+    g.beginPath(); g.moveTo(s * 8, 88); g.bezierCurveTo(s * 10, 100, ex * 0.6, 104 + i % 2 * 4, ex, ey); g.stroke();
+    if (i % 2) { g.beginPath(); g.moveTo(ex * 0.6, 103); g.quadraticCurveTo(ex * 0.65, 110, ex * 0.55, 116); g.stroke(); }
+  });
+  g.lineWidth = lw;
+}
+function lf2(g, x, y, ang, len = 22, w = 4.2) {
+  g.save(); g.translate(x, y); g.rotate(ang);
+  g.beginPath(); g.moveTo(0, 0); g.quadraticCurveTo(w, -len * 0.4, 0, -len); g.quadraticCurveTo(-w, -len * 0.4, 0, 0); g.fill();
+  g.restore();
+}
+function stalk2(g, x0, bottom, top, w, gap, lean = 0) {
+  const X = t => x0 + lean * t * t;
+  g.beginPath(); g.moveTo(x0 - w, bottom); g.quadraticCurveTo(x0 - w, (bottom + top) / 2, X(1) - w * 0.75, top); g.stroke();
+  g.beginPath(); g.moveTo(x0 + w, bottom); g.quadraticCurveTo(x0 + w, (bottom + top) / 2, X(1) + w * 0.75, top); g.stroke();
+  const nodes = [];
+  for (let y = bottom - gap; y > top + 6; y -= gap) {
+    const t = (bottom - y) / (bottom - top), cx = X(t);
+    g.beginPath(); g.moveTo(cx - w - 1.5, y); g.lineTo(cx + w + 1.5, y); g.stroke();
+    nodes.push([cx, y, w]);
+  }
+  return nodes;
+}
+function twig2(g, x, y, dir, len, leaves = 4, droop = 0) {
+  const lw = g.lineWidth; g.lineWidth = lw * 0.5;
+  const ex = x + dir * len, ey = y - len * (0.45 - droop);
+  g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(x + dir * len * 0.5, y - len * 0.25, ex, ey); g.stroke();
+  g.lineWidth = lw;
+  for (let k = 0; k < leaves; k++) {
+    const px = x + dir * len * (0.45 + k * 0.18), py = y - len * 0.22 - k * len * 0.06 + droop * len * k * 0.2;
+    lf2(g, k === leaves - 1 ? ex : px, k === leaves - 1 ? ey : py, dir * (1.9 + k * 0.25 + droop), 20 - k, 4);
+  }
+}
+const DRAW2 = {
+  // 1 renuevo: brote cónico con vainas saliendo de la tierra
+  shoot(g) {
+    roots2(g, 54); soil2(g, 64);
+    g.beginPath(); g.moveTo(-22, 84); g.bezierCurveTo(-24, 30, -12, -20, 0, -50); g.bezierCurveTo(12, -20, 24, 30, 22, 84); g.stroke();
+    for (let k = 0; k < 5; k++) {
+      const y = 72 - k * 24, w = 21 - k * 3.6;
+      g.beginPath(); g.moveTo(-w, y); g.quadraticCurveTo(-w * 0.1, y - 14, w * 0.9, y - 26); g.stroke();
+    }
+    g.beginPath(); g.moveTo(0, -50); g.quadraticCurveTo(3, -60, 7, -68); g.stroke();
+  },
+  // 2 joven o viche: tallo alto envuelto en vainas con primeras ramitas
+  young(g) {
+    roots2(g, 58); soil2(g, 64);
+    g.beginPath(); g.moveTo(-13, 84); g.bezierCurveTo(-13, 20, -8, -60, -2, -104); g.moveTo(13, 84); g.bezierCurveTo(13, 20, 8, -60, 2, -104); g.stroke();
+    for (let k = 0; k < 7; k++) { const y = 70 - k * 24, w = 13 - k * 1.4; g.beginPath(); g.moveTo(-w, y); g.quadraticCurveTo(0, y - 8, w, y - 18); g.stroke(); }
+    g.beginPath(); g.moveTo(0, -104); g.lineTo(0, -118); g.stroke();
+    twig2(g, -4, -86, -1, 24, 2); twig2(g, 5, -74, 1, 26, 2); twig2(g, 1, -108, 1, 14, 1);
+  },
+  // 3 madura o hecha: dos tallos con nudos y ramas con hojas
+  mature(g) {
+    roots2(g, 64); soil2(g, 72);
+    const a = stalk2(g, -14, 86, -118, 7.5, 22, 4), b = stalk2(g, 16, 86, -98, 7, 21, -4);
+    a.forEach(([x, y, w], i) => { if (i >= 4 && i % 2 === 0) twig2(g, x - w, y, -1, 30, 4); if (i >= 5 && i % 2 === 1) twig2(g, x + w, y, 1, 22, 3); });
+    b.forEach(([x, y, w], i) => { if (i >= 3 && i % 2 === 1) twig2(g, x + w, y, 1, 30, 4); });
+    twig2(g, -10, -112, -1, 20, 2); twig2(g, 13, -92, 1, 20, 2);
+  },
+  // 4 seca: grupo de tallos inclinados, hojas caídas
+  dry(g) {
+    roots2(g, 70); soil2(g, 78);
+    stalk2(g, -28, 86, -88, 6.5, 22, -14); stalk2(g, -7, 86, -114, 7, 23, 5); stalk2(g, 14, 86, -102, 7, 22, 12); stalk2(g, 32, 86, -74, 6.5, 21, 18);
+    twig2(g, -36, -54, -1, 22, 2, 0.8); twig2(g, 2, -86, 1, 22, 2, 0.8); twig2(g, 28, -64, 1, 20, 1, 0.8);
+    [[-56, 86, 1.7], [50, 88, -1.6], [-40, 90, 1.4]].forEach(([x, y, a]) => lf2(g, x, y, a, 18, 4));
+  }
+};
+
+// ---------- Ilustraciones de alta fidelidad (dos tonos de tinta celeste: contorno y relleno) ----------
+const INK = '#73c7de', FILL = '#bfe6f0';
+const HF = (() => {
+  let R3 = 1; const rnd = () => { R3 = (R3 * 16807) % 2147483647; return R3 / 2147483647; };
+  const ink = (g, lw) => { g.strokeStyle = INK; g.lineWidth = lw; g.lineCap = 'round'; g.lineJoin = 'round'; };
+  function leaf(g, x, y, ang, len, w) {
+    g.save(); g.translate(x, y); g.rotate(ang);
+    g.beginPath(); g.moveTo(0, 0);
+    g.bezierCurveTo(w * 0.9, -len * 0.18, w * 0.7, -len * 0.7, 0, -len);
+    g.bezierCurveTo(-w * 0.6, -len * 0.7, -w * 0.9, -len * 0.2, 0, 0);
+    g.fillStyle = FILL; g.fill(); ink(g, 0.9); g.stroke();
+    g.beginPath(); g.moveTo(0, -len * 0.05); g.quadraticCurveTo(w * 0.12, -len * 0.5, 0, -len * 0.92); ink(g, 0.55); g.stroke();
+    g.restore();
+  }
+  // ramita con abanico de hojas colgantes
+  function spray(g, x, y, dir, len, n, droop = 0.35, leafLen = 22) {
+    const ex = x + dir * len, ey = y - len * (0.35 - droop);
+    g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(x + dir * len * 0.55, y - len * 0.3, ex, ey); ink(g, 1.1); g.stroke();
+    for (let k = 0; k < n; k++) {
+      const t = 0.3 + 0.7 * k / Math.max(1, n - 1);
+      const px = x + dir * len * t, py = y - len * 0.3 * Math.sin(t * Math.PI) * 0.9 + (ey - y) * t * t;
+      const a = dir * (1.75 + droop * 0.7 + (k % 2 ? 0.3 : -0.25) + t * 0.35 + (rnd() - .5) * .2);
+      leaf(g, px, py, a, leafLen * (0.85 + rnd() * 0.3), 4.6 + rnd() * 1.2);
+    }
+  }
+  function soil(g, w) {
+    g.beginPath(); g.moveTo(-w, 96); g.bezierCurveTo(-w * 0.75, 82, -w * 0.3, 78, 0, 79); g.bezierCurveTo(w * 0.3, 78, w * 0.75, 82, w, 96);
+    g.bezierCurveTo(w * 0.6, 100, -w * 0.6, 100, -w, 96); g.closePath(); g.fillStyle = FILL; g.fill(); ink(g, 1.1); g.stroke();
+    g.fillStyle = INK;
+    for (let k = 0; k < 40; k++) { const x = (rnd() - .5) * w * 1.8, y = 84 + rnd() * 12; if (Math.abs(x) < w * (1 - (96 - y) / 22)) { g.beginPath(); g.arc(x, y, 0.6 + rnd() * 1.1, 0, 7); g.fill(); } }
+  }
+  function rhizome(g, x0, x1, y) {
+    const segs = 4, step = (x1 - x0) / segs;
+    for (let k = 0; k < segs; k++) {
+      const a = x0 + k * step;
+      g.beginPath(); g.ellipse(a + step / 2, y, step / 2, 5.5, 0, 0, 7); g.fillStyle = FILL; g.fill(); ink(g, 0.9); g.stroke();
+      g.beginPath(); g.moveTo(a + step, y - 5.5); g.lineTo(a + step, y + 5.5); ink(g, 0.8); g.stroke();
+    }
+  }
+  function roots(g, spread, n = 16) {
+    for (let k = 0; k < n; k++) {
+      const sx = (rnd() - .5) * spread * 0.7, ang = (rnd() - .5) * 2.2, len = 22 + rnd() * 26;
+      let x = sx, y = 98; g.beginPath(); g.moveTo(x, y);
+      for (let s = 0; s < 5; s++) { x += Math.sin(ang + (rnd() - .5) * .7) * len / 5; y += Math.cos(ang * .5) * len / 5; g.lineTo(x, y); }
+      ink(g, 0.6 + rnd() * .3); g.stroke();
+      if (rnd() < .6) { g.beginPath(); g.moveTo(x - (x - sx) * .4, y - (y - 98) * .4); g.lineTo(x - (x - sx) * .4 + (rnd() - .5) * 14, y - (y - 98) * .4 + 8 + rnd() * 6); ink(g, 0.5); g.stroke(); }
+    }
+  }
+  // tallo relleno con nudos; devuelve los nudos
+  function culm(g, x0, bottom, top, w0, w1, lean, gap, dry = false) {
+    const X = t => x0 + lean * t * t, W = t => w0 + (w1 - w0) * t, Y = t => bottom + (top - bottom) * t;
+    g.beginPath();
+    for (let i = 0; i <= 20; i++) { const t = i / 20; g.lineTo(X(t) - W(t), Y(t)); }
+    for (let i = 20; i >= 0; i--) { const t = i / 20; g.lineTo(X(t) + W(t), Y(t)); }
+    g.closePath(); g.fillStyle = FILL; g.fill(); ink(g, 1.1); g.stroke();
+    g.beginPath(); for (let i = 1; i <= 19; i++) { const t = i / 20; g.lineTo(X(t) - W(t) * 0.35, Y(t)); } ink(g, 0.45); g.stroke();
+    const nodes = [];
+    for (let y = bottom - gap; y > top + gap * 0.4; y -= gap * (0.92 + rnd() * .16)) {
+      const t = (y - bottom) / (top - bottom), cx = X(t), w = W(t);
+      g.beginPath(); g.moveTo(cx - w - 1.2, y); g.quadraticCurveTo(cx, y + 2.2, cx + w + 1.2, y); ink(g, 1.2); g.stroke();
+      g.beginPath(); g.moveTo(cx - w, y - 2.4); g.quadraticCurveTo(cx, y - 0.8, cx + w, y - 2.4); ink(g, 0.55); g.stroke();
+      if (dry && rnd() < .5) { g.beginPath(); g.moveTo(cx - w * .2, y - gap * .3); g.lineTo(cx - w * .1, y - gap * .55); g.lineTo(cx - w * .3, y - gap * .75); ink(g, .6); g.stroke(); }
+      nodes.push([cx, y, w, t]);
+    }
+    return nodes;
+  }
+  // brote cónico de vainas superpuestas
+  function sheathShoot(g, cx, base, h, w, rows) {
+    for (let k = rows - 1; k >= 0; k--) {
+      const t = k / rows, y = base - h * t, ww = w * (1 - t * 0.85), sh = h / rows * 1.9, side = k % 2 ? 1 : -1;
+      g.beginPath(); g.moveTo(cx - ww, y); g.quadraticCurveTo(cx - ww * 0.9, y - sh * 0.6, cx + side * ww * 0.25, y - sh);
+      g.quadraticCurveTo(cx + ww * 0.95, y - sh * 0.5, cx + ww, y); g.closePath();
+      g.fillStyle = FILL; g.fill(); ink(g, 1); g.stroke();
+      for (let l = 1; l < 5; l++) { const f = l / 5; g.beginPath(); g.moveTo(cx - ww + 2 * ww * f, y - 1); g.quadraticCurveTo(cx - ww + 2 * ww * f + side * 2, y - sh * 0.5, cx + side * ww * 0.25 + (f - .5) * ww * .4, y - sh * 0.9); ink(g, 0.45); g.stroke(); }
+    }
+    g.beginPath(); g.moveTo(cx, base - h - 2); g.quadraticCurveTo(cx + 4, base - h - 14, cx + 9, base - h - 24); g.quadraticCurveTo(cx + 2, base - h - 12, cx - 3, base - h); g.closePath(); g.fillStyle = FILL; g.fill(); ink(g, .9); g.stroke();
+  }
+  return {
+    // 1 · Renuevo: brote de vainas saliendo del rizoma
+    shoot(g) { R3 = 11;
+      roots(g, 120, 18); soil(g, 92); rhizome(g, -56, 56, 100);
+      sheathShoot(g, 0, 86, 120, 26, 8);
+      sheathShoot(g, -52, 88, 30, 9, 3);
+    },
+    // 2 · Joven o viche: tallos delgados que abren las primeras ramas
+    young(g) { R3 = 23;
+      roots(g, 130, 18); soil(g, 98); rhizome(g, -60, 60, 100);
+      const a = culm(g, -6, 86, -122, 7, 4.5, 6, 21), b = culm(g, 22, 86, -88, 6, 4, 10, 20), c = culm(g, -32, 86, -70, 5.5, 3.5, -10, 19);
+      sheathShoot(g, -60, 88, 26, 8, 3);
+      a.filter(n => n[3] > .45).forEach(([x, y, w], i) => spray(g, x + (i % 2 ? w : -w), y, i % 2 ? 1 : -1, 30, 5, .3, 23));
+      b.filter(n => n[3] > .5).forEach(([x, y, w]) => spray(g, x + w, y, 1, 26, 4, .35, 18));
+      c.filter(n => n[3] > .5).forEach(([x, y, w]) => spray(g, x - w, y, -1, 24, 4, .35, 18));
+      [[-6, -122], [26, -88], [-38, -70]].forEach(([x, y]) => { leaf(g, x + 6, y + 2, -0.2, 18, 4); leaf(g, x - 4, y + 4, -0.9, 16, 4); });
+    },
+    // 3 · Madura o hecha: grupo de tallos gruesos con follaje abundante
+    mature(g) { R3 = 37;
+      roots(g, 150, 22); soil(g, 108); rhizome(g, -68, 68, 100);
+      const cs = [culm(g, -40, 86, -96, 7.5, 5, -14, 22), culm(g, -14, 86, -128, 9, 6, -4, 23), culm(g, 12, 86, -132, 9, 6, 4, 23), culm(g, 38, 86, -100, 7.5, 5, 14, 22)];
+      cs.forEach((nodes, ci) => nodes.filter(n => n[3] > .4).forEach(([x, y, w], i) => {
+        const dir = ci < 2 ? (i % 3 ? -1 : 1) : (i % 3 ? 1 : -1); spray(g, x + dir * w, y, dir, 34, 6, .4, 25);
+      }));
+      sheathShoot(g, 62, 88, 30, 8, 3);
+    },
+    // 4 · Seca: tallos secos, uno quebrado, pocas hojas caídas
+    dry(g) { R3 = 51;
+      roots(g, 140, 18); soil(g, 104); rhizome(g, -64, 64, 100);
+      const a = culm(g, -30, 86, -100, 7.5, 5.5, -26, 23, true), b = culm(g, -2, 86, -126, 8.5, 6, 8, 24, true), c = culm(g, 28, 86, -62, 8, 7, 6, 22, true);
+      g.beginPath(); g.moveTo(c[c.length - 1][0] - 7, -62); g.lineTo(c[c.length - 1][0] - 2, -70); g.lineTo(c[c.length - 1][0] + 3, -63); g.lineTo(c[c.length - 1][0] + 8, -69); ink(g, 1); g.stroke();
+      g.save(); g.translate(64, 74); g.rotate(-1.3); culm(g, 0, 0, -70, 6.5, 5, 0, 22, true); g.restore();
+      [[a, -1], [b, 1]].forEach(([nodes, dir]) => nodes.filter(n => n[3] > .55).forEach(([x, y, w], i) => { if (i % 2 === 0) spray(g, x + dir * w, y, dir, 26, 3, .9, 18); }));
+      [[-70, 90, 1.8], [-48, 94, 1.3], [44, 95, -1.5], [86, 92, -1.9], [8, 97, 1.6]].forEach(([x, y, a]) => leaf(g, x, y, a, 18, 4.5));
+    }
+  };
+})();
+
+// ---------- Textura de la rueda ----------
+const bc = document.createElement('canvas'); bc.width = bc.height = TEX * 2;
+const g = bc.getContext('2d'); g.scale(2, 2); // textura al doble de resolución para ilustraciones nítidas
+g.fillStyle = BG; g.fillRect(0, 0, TEX, TEX);
+const grain = rng(5);
+for (let i = 0; i < 16000; i++) { g.fillStyle = `rgba(60,90,30,${grain() * 0.04})`; g.fillRect(grain() * TEX, grain() * TEX, 2, 2); }
+const C0 = TEX / 2;
+// divisiones (4)
+g.strokeStyle = DARK; g.lineWidth = 16; g.lineCap = 'butt';
+[0, 90, 180, 270].forEach(d => { const a = d * Math.PI / 180; g.beginPath(); g.moveTo(C0 + Math.cos(a) * DOOR_R * PXM, C0 - Math.sin(a) * DOOR_R * PXM); g.lineTo(C0 + Math.cos(a) * R * PXM, C0 - Math.sin(a) * R * PXM); g.stroke(); });
+// texto curvo cerca del borde
+function arcText(text, deg, radius) {
+  const bottom = Math.sin(deg * Math.PI / 180) < 0;
+  const ac = -deg * Math.PI / 180, total = g.measureText(text).width, span = total / radius;
+  let adv = 0;
+  for (const ch of text) {
+    const w = g.measureText(ch).width;
+    const a = bottom ? ac + span / 2 - (adv + w / 2) / radius : ac - span / 2 + (adv + w / 2) / radius;
+    g.save(); g.translate(C0 + Math.cos(a) * radius, C0 + Math.sin(a) * radius);
+    g.rotate(bottom ? a - Math.PI / 2 : a + Math.PI / 2); g.fillText(ch, 0, 0); g.restore();
+    adv += w;
+  }
+}
+STAGES.forEach((st, si) => {
+  const a = st.deg * Math.PI / 180; st.angle = a;
+  const [x, y] = toPx(Math.cos(a) * L, Math.sin(a) * L);
+  // etiqueta visible (verde oscuro)
+  g.fillStyle = DARK; g.font = '800 54px Poppins, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  arcText(`${st.n} · ${st.name}`, st.deg, 0.548 * PXM);
+  // círculo que contiene la información (rosado con borde rojo: desaparece con la lupa)
+  g.fillStyle = CIRCLE_FILL; g.beginPath(); g.arc(x, y, CIRCLE_R, 0, 7); g.fill();
+  g.strokeStyle = CIRCLE_RING; g.lineWidth = 12; g.beginPath(); g.arc(x, y, CIRCLE_R - 6, 0, 7); g.stroke();
+  // texto visible en rojo: se lee sin lupa y desaparece con el filtro
+  g.save(); g.textAlign = 'center'; g.textBaseline = 'middle';
+  const fs = 36; g.font = `700 ${fs}px Poppins, sans-serif`;
+  const tl = wrap(g, st.fact.join(' '), 330);
+  g.fillStyle = TEXT_RED;
+  tl.forEach((l, k) => g.fillText(l, x, y + (k - (tl.length - 1) / 2) * fs * 1.25));
+  g.restore();
+  // ilustración detallada sobreimpresa como tinta (contorno y relleno celestes): bajo la lupa queda oscura y continua
+  g.save(); g.globalCompositeOperation = 'multiply'; g.globalAlpha = 0.3;
+  g.translate(x, y + 6); g.scale(1.45, 1.45); HF[st.draw](g);
+  g.restore();
+});
+// interior detrás de la puerta
+{
+  const r = DOOR_R * PXM;
+  g.fillStyle = '#f7f1e3'; g.beginPath(); g.arc(C0, C0, r, 0, 7); g.fill();
+  g.strokeStyle = DARK; g.lineWidth = 10; g.beginPath(); g.arc(C0, C0, r - 5, 0, 7); g.stroke();
+  g.fillStyle = DARK; g.textAlign = 'center'; g.textBaseline = 'alphabetic';
+  g.font = '800 64px Poppins, sans-serif'; g.fillText(INSIDE_TITLE, C0, C0 - 150);
+  g.fillStyle = '#2b2b22'; g.font = '400 27px Poppins, sans-serif';
+  const lines = wrap(g, INSIDE_BODY, 2 * r * 0.78);
+  lines.forEach((l, k) => g.fillText(l, C0, C0 - 92 + k * 36));
+  // guadua pequeña decorativa
+  g.strokeStyle = '#6a9a3c'; g.lineWidth = 6; const by = C0 - 92 + lines.length * 36 + 20;
+  for (let k = -1; k <= 1; k++) { g.beginPath(); g.moveTo(C0 + k * 26, by + 70); g.lineTo(C0 + k * 26 + k * 6, by); g.stroke(); for (let y = by + 56; y > by + 6; y -= 16) { g.beginPath(); g.moveTo(C0 + k * 26 - 7 + k * (by + 70 - y) / 70 * 6, y); g.lineTo(C0 + k * 26 + 7 + k * (by + 70 - y) / 70 * 6, y); g.stroke(); } }
+}
+const boardTex = new THREE.CanvasTexture(bc); boardTex.colorSpace = THREE.SRGBColorSpace; boardTex.anisotropy = 16;
+// capa que se ve a través del filtro: sin texto y con la ilustración a plena intensidad
+const hc = document.createElement('canvas'); hc.width = hc.height = TEX * 2;
+{ const h = hc.getContext('2d'); h.drawImage(bc, 0, 0); h.scale(2, 2);
+  STAGES.forEach(st => {
+    const [x, y] = toPx(Math.cos(st.angle) * L, Math.sin(st.angle) * L);
+    h.fillStyle = CIRCLE_FILL; h.beginPath(); h.arc(x, y, CIRCLE_R - 12, 0, 7); h.fill();
+    h.save(); h.globalCompositeOperation = 'multiply'; h.translate(x, y + 6); h.scale(1.45, 1.45); HF[st.draw](h); h.restore();
+  });
+}
+const hiddenTex = new THREE.CanvasTexture(hc); hiddenTex.anisotropy = 16;
+
+// ---------- Escena ----------
+const canvas = document.getElementById('c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.0;
+const scene = new THREE.Scene();
+const BASE_H = 0.5, CY = BASE_H + R - 0.07;
+const camera = new THREE.PerspectiveCamera(40, 1, 0.05, 200);
+camera.position.set(2.3, 1.75, 3.6);
+const controls = new OrbitControls(camera, canvas);
+controls.target.set(0, 0.95, 0.4); controls.enableDamping = true; controls.enablePan = false;
+controls.minDistance = 0.8; controls.maxDistance = 9; controls.maxPolarAngle = Math.PI * 0.49;
+
+scene.add(new THREE.HemisphereLight('#dff1ff', '#6d8f45', 1.3));
+const sun = new THREE.DirectionalLight('#fff6e6', 2.2);
+sun.position.set(-1.5, 3.2, 2.6); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -3.5, right: 3.5, top: 3.5, bottom: -2.5, near: 0.5, far: 14 });
+sun.shadow.bias = -0.0003; sun.shadow.normalBias = 0.004;
+scene.add(sun);
+
+// ---------- Naturaleza: cielo, pasto, sendero, guaduales ----------
+{
+  const nr = rng(77);
+  const skyC = document.createElement('canvas'); skyC.width = 4; skyC.height = 512;
+  { const x = skyC.getContext('2d'); const gr = x.createLinearGradient(0, 0, 0, 512); gr.addColorStop(0, '#5fa8e3'); gr.addColorStop(0.5, '#b7dbf0'); gr.addColorStop(1, '#e4efdc'); x.fillStyle = gr; x.fillRect(0, 0, 4, 512); }
+  const skyTex = new THREE.CanvasTexture(skyC); skyTex.colorSpace = THREE.SRGBColorSpace;
+  scene.background = skyTex; scene.fog = new THREE.Fog('#d3e6dc', 10, 48);
+
+  // pasto
+  const gc = document.createElement('canvas'); gc.width = gc.height = 512;
+  { const x = gc.getContext('2d'); x.fillStyle = '#5e9a3a'; x.fillRect(0, 0, 512, 512);
+    for (let i = 0; i < 9000; i++) { const s = nr(); x.strokeStyle = s < .33 ? '#4f8a2e' : s < .66 ? '#73ad45' : '#679f3d'; x.lineWidth = 2; const px = nr() * 512, py = nr() * 512; x.beginPath(); x.moveTo(px, py); x.lineTo(px + (nr() - .5) * 4, py - 6 - nr() * 6); x.stroke(); } }
+  const grassTex = new THREE.CanvasTexture(gc); grassTex.wrapS = grassTex.wrapT = THREE.RepeatWrapping; grassTex.repeat.set(70, 70); grassTex.colorSpace = THREE.SRGBColorSpace; grassTex.anisotropy = 8;
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(140, 140), new THREE.MeshStandardMaterial({ map: grassTex, roughness: 1 }));
+  ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
+
+  // sendero de tierra paralelo a la rueda (corre a lo largo de X, frente a la cara de la rueda)
+  const PATH_Z = 1.5, PATH_W = 2.0;
+  const pc = document.createElement('canvas'); pc.width = 512; pc.height = 256;
+  { const x = pc.getContext('2d'); x.fillStyle = '#a9875a'; x.fillRect(0, 0, 512, 256);
+    for (let i = 0; i < 2600; i++) { const c = ['#8f6f45', '#b99868', '#9d7d50', '#c4a77a', '#7d6040'][Math.floor(nr() * 5)]; x.fillStyle = c; x.beginPath(); x.ellipse(nr() * 512, nr() * 256, 1 + nr() * 4, 1 + nr() * 3, nr() * 3, 0, 7); x.fill(); }
+    const mk = document.createElement('canvas'); mk.width = 512; mk.height = 256; const m = mk.getContext('2d');
+    for (let px = 0; px < 512; px += 2) { const w1 = 14 + Math.sin(px / 40) * 7 + Math.sin(px / 13) * 3, w2 = 14 + Math.cos(px / 35) * 7 + Math.sin(px / 9) * 3;
+      const gr = m.createLinearGradient(0, 0, 0, 256); gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(w1 / 256, 'rgba(0,0,0,0)'); gr.addColorStop((w1 + 22) / 256, 'rgba(0,0,0,1)'); gr.addColorStop(1 - (w2 + 22) / 256, 'rgba(0,0,0,1)'); gr.addColorStop(1 - w2 / 256, 'rgba(0,0,0,0)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+      m.fillStyle = gr; m.fillRect(px, 0, 2, 256); }
+    x.globalCompositeOperation = 'destination-in'; x.drawImage(mk, 0, 0); }
+  const pathTex = new THREE.CanvasTexture(pc); pathTex.wrapS = THREE.RepeatWrapping; pathTex.repeat.set(30, 1); pathTex.colorSpace = THREE.SRGBColorSpace; pathTex.anisotropy = 8;
+  const path = new THREE.Mesh(new THREE.PlaneGeometry(90, PATH_W), new THREE.MeshStandardMaterial({ map: pathTex, transparent: true, roughness: 1, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4 }));
+  path.rotation.x = -Math.PI / 2; path.position.set(0, 0.02, PATH_Z); path.receiveShadow = true; scene.add(path);
+  const onPath = z => Math.abs(z - PATH_Z) < PATH_W / 2 + 0.05;
+  const nearWheel = (x, z) => Math.abs(x) < 0.7 && z > -0.5 && z < 0.5;
+
+  const dummy = new THREE.Object3D();
+  // matas de pasto
+  const blade = new THREE.ConeGeometry(0.022, 0.26, 3); blade.translate(0, 0.13, 0);
+  const tufts = new THREE.InstancedMesh(blade, new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: .9 }), 4200);
+  const gcol = ['#4f8a2e', '#6aa63f', '#7cb84b', '#5d9636'].map(c => new THREE.Color(c));
+  for (let i = 0; i < 4200; i++) {
+    let x, z; do { x = (nr() - .5) * 26; z = -7 + nr() * 17; } while (onPath(z) && nr() < .97 || nearWheel(x, z) || (z > 2.6 && z < 4 && Math.abs(x - 1.5) < 2.5));
+    const edge = Math.abs(Math.abs(z - PATH_Z) - PATH_W / 2) < .25;
+    dummy.position.set(x, 0, z); dummy.rotation.set((nr() - .5) * .5, nr() * 6, (nr() - .5) * .5); const s = (edge ? .9 : .55) + nr() * .5; dummy.scale.set(s, s * (0.7 + nr() * .8), s);
+    dummy.updateMatrix(); tufts.setMatrixAt(i, dummy.matrix); tufts.setColorAt(i, gcol[i % 4]);
+  }
+  scene.add(tufts);
+  // flores en los bordes del sendero
+  const flowers = new THREE.InstancedMesh(new THREE.SphereGeometry(0.03, 6, 5), new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: .6 }), 260);
+  const fcol = ['#ffd23f', '#ffffff', '#ff8fb1', '#b58cff', '#ff6b3d'].map(c => new THREE.Color(c));
+  for (let i = 0; i < 260; i++) {
+    const side = nr() < .5 ? -1 : 1, z = PATH_Z + side * (PATH_W / 2 + .1 + nr() * 1.6), x = (nr() - .5) * 22;
+    if (nearWheel(x, z)) { i--; continue; }
+    dummy.position.set(x, 0.12 + nr() * .12, z); dummy.rotation.set(0, 0, 0); dummy.scale.setScalar(.7 + nr() * .7); dummy.updateMatrix();
+    flowers.setMatrixAt(i, dummy.matrix); flowers.setColorAt(i, fcol[i % 5]);
+  }
+  scene.add(flowers);
+  // piedras
+  const rockMat = new THREE.MeshStandardMaterial({ color: '#8d8a82', roughness: .9, flatShading: true });
+  for (let i = 0; i < 26; i++) {
+    const side = nr() < .5 ? -1 : 1, x = (nr() - .5) * 20, z = PATH_Z + side * (PATH_W / 2 + nr() * .5);
+    if (nearWheel(x, z)) continue;
+    const r = new THREE.Mesh(new THREE.DodecahedronGeometry(0.06 + nr() * .12, 0), rockMat);
+    r.position.set(x, 0.02, z); r.scale.y = .55; r.rotation.y = nr() * 6; r.castShadow = r.receiveShadow = true; scene.add(r);
+  }
+  // arbustos
+  const bushGeo = new THREE.IcosahedronGeometry(1, 1);
+  const bushMats = ['#3f7a2a', '#4d8c32', '#5a9a3a'].map(c => new THREE.MeshStandardMaterial({ color: c, roughness: .9, flatShading: true }));
+  [[-1.6, -1.2], [1.9, -1.4], [-3.2, -0.6], [3.4, -0.9], [-2.6, 4.6], [3.2, 4.8], [-5.5, 4.2], [6, 4.4], [-7, -1.5], [7.5, -1.8], [0.6, -2.4]].forEach(([x, z], i) => {
+    for (let k = 0; k < 3; k++) {
+      const b = new THREE.Mesh(bushGeo, bushMats[(i + k) % 3]); const s = .35 + nr() * .35;
+      b.position.set(x + (nr() - .5) * .8, s * .55, z + (nr() - .5) * .6); b.scale.set(s * 1.2, s * .85, s); b.castShadow = true; b.receiveShadow = true; scene.add(b);
+    }
+  });
+  // guaduales (tallos altos inclinados con follaje colgante)
+  const CULMS = 160, LEAVES_N = 1400;
+  const culmMesh = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.85, 1, 1, 8).translate(0, 0.5, 0), new THREE.MeshStandardMaterial({ color: '#7aa13e', roughness: .55 }), CULMS);
+  const leafMesh = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 0), new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: .85, flatShading: true }), LEAVES_N);
+  const lcol = ['#3f7d2b', '#4f8f33', '#5fa03b', '#467f2c'].map(c => new THREE.Color(c));
+  let ci = 0, li = 0;
+  const clumps = [[-5.5, -4.5], [4.8, -5.2], [-10, -2.5], [9.5, -3.5], [-3.5, 6.5], [6.5, 6], [13, 3.5], [-13, 4.5], [0.5, -8.5], [-8.5, -9], [10, -11]];
+  clumps.forEach(([cx, cz]) => {
+    const n = 12 + Math.floor(nr() * 6);
+    for (let k = 0; k < n && ci < CULMS; k++, ci++) {
+      const ang = nr() * Math.PI * 2, d = nr() * .6, h = 7 + nr() * 6, r = .06 + nr() * .03, tilt = .06 + nr() * .22;
+      const bx = cx + Math.cos(ang) * d, bz = cz + Math.sin(ang) * d;
+      dummy.position.set(bx, 0, bz); dummy.rotation.set(Math.sin(ang) * tilt, 0, -Math.cos(ang) * tilt); dummy.scale.set(r, h, r); dummy.updateMatrix();
+      culmMesh.setMatrixAt(ci, dummy.matrix);
+      const top = new THREE.Vector3(0, 1, 0).applyEuler(dummy.rotation).multiplyScalar(h).add(dummy.position);
+      for (let j = 0; j < 9 && li < LEAVES_N; j++, li++) {
+        const t = .45 + j / 9 * .55, p = new THREE.Vector3(bx, 0, bz).lerp(top, t);
+        const out = 0.4 + t * 1.2;
+        dummy.position.set(p.x + Math.cos(ang) * out * nr(), p.y - nr() * .6, p.z + Math.sin(ang) * out * nr());
+        dummy.rotation.set(nr(), nr(), nr()); const s = .35 + nr() * .45; dummy.scale.set(s * 1.4, s * .55, s); dummy.updateMatrix();
+        leafMesh.setMatrixAt(li, dummy.matrix); leafMesh.setColorAt(li, lcol[li % 4]);
+      }
+    }
+  });
+  culmMesh.count = ci; leafMesh.count = li; culmMesh.castShadow = leafMesh.castShadow = true;
+  scene.add(culmMesh, leafMesh);
+  // árboles de copa redonda
+  const trunkMat = new THREE.MeshStandardMaterial({ color: '#6b4a2e', roughness: .9 });
+  const crownMats = ['#3e7a2c', '#4a8a30', '#2f6a25'].map(c => new THREE.MeshStandardMaterial({ color: c, roughness: .9, flatShading: true }));
+  [[-8, -7], [12, -8], [3, -11], [-2, 10], [16, -1], [-16, 0], [9, 10], [-11, 9]].forEach(([x, z], i) => {
+    const h = 2.5 + nr() * 1.5;
+    const t = new THREE.Mesh(new THREE.CylinderGeometry(.12, .2, h, 8), trunkMat); t.position.set(x, h / 2, z); t.castShadow = true; scene.add(t);
+    for (let k = 0; k < 4; k++) { const c = new THREE.Mesh(bushGeo, crownMats[(i + k) % 3]); const s = 1.2 + nr() * .8; c.position.set(x + (nr() - .5) * 1.6, h + .6 + nr() * 1.2, z + (nr() - .5) * 1.6); c.scale.setScalar(s); c.castShadow = true; scene.add(c); }
+  });
+  // colinas lejanas
+  const hillMat = new THREE.MeshStandardMaterial({ color: '#6f9f58', roughness: 1 });
+  [[-30, -45, 22, 7], [5, -50, 28, 9], [35, -42, 20, 6], [-45, 20, 18, 6], [45, 15, 20, 7], [0, 50, 30, 8]].forEach(([x, z, r, h]) => {
+    const m = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 12), hillMat); m.position.set(x, -h * .2, z); m.scale.set(r, h, r); scene.add(m);
+  });
+}
+
+// ---------- Señalética de madera con el símbolo de la guadua ----------
+{
+  const sr = rng(303);
+  const sc = document.createElement('canvas'); sc.width = sc.height = 512; const x = sc.getContext('2d');
+  x.fillStyle = '#9a6a3c'; x.fillRect(0, 0, 512, 512);
+  for (let i = 0; i < 70; i++) {
+    x.strokeStyle = `rgba(70,40,15,${.08 + sr() * .14})`; x.lineWidth = 1 + sr() * 3; const y = sr() * 512;
+    x.beginPath(); x.moveTo(0, y); for (let px = 0; px <= 512; px += 32) x.lineTo(px, y + Math.sin(px / 60 + i) * 4); x.stroke();
+  }
+  x.fillStyle = '#a6c46a'; x.beginPath(); x.roundRect(70, 70, 372, 372, 36); x.fill();
+  const cx = 256, sw = 92, shh = 92, top = 112, dark = '#5e8f3a';
+  x.fillStyle = dark;
+  for (let k = 0; k < 3; k++) {
+    const y = top + k * (shh + 8), l = cx - sw / 2, r = cx + sw / 2;
+    x.beginPath(); x.moveTo(l - 4, y); x.lineTo(r + 4, y);
+    x.quadraticCurveTo(r - 12, y + shh / 2, r + 4, y + shh); x.lineTo(l - 4, y + shh);
+    x.quadraticCurveTo(l + 12, y + shh / 2, l - 4, y); x.closePath(); x.fill();
+  }
+  const leaf = (bx, by, ang, len, w) => { x.save(); x.translate(bx, by); x.rotate(ang); x.beginPath(); x.moveTo(0, 0); x.quadraticCurveTo(len * 0.45, -w, len, 0); x.quadraticCurveTo(len * 0.45, w, 0, 0); x.fill(); x.restore(); };
+  leaf(cx - sw / 2 - 6, top + shh + 4, Math.PI + 0.38, 74, 22); leaf(cx - sw / 2 - 6, top + shh + 4, Math.PI - 0.38, 74, 22);
+  leaf(cx + sw / 2 + 6, top + 2 * shh + 12, -0.38, 74, 22); leaf(cx + sw / 2 + 6, top + 2 * shh + 12, 0.38, 74, 22);
+  const signTex = new THREE.CanvasTexture(sc); signTex.colorSpace = THREE.SRGBColorSpace; signTex.anisotropy = 8;
+  const woodM = new THREE.MeshStandardMaterial({ color: '#8a5a30', roughness: .8 });
+  const faceM = new THREE.MeshStandardMaterial({ map: signTex, roughness: .7 });
+  const sign = new THREE.Group(); sign.position.set(-1.55, 0, 0.35); sign.rotation.y = 0.35;
+  const post = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.62, 0.08), woodM); post.position.y = 0.81; post.castShadow = post.receiveShadow = true;
+  const board = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.045), [woodM, woodM, woodM, woodM, faceM, woodM]);
+  board.position.set(0, 1.42, 0.065); board.castShadow = board.receiveShadow = true;
+  sign.add(post, board); scene.add(sign);
+}
+
+// base trapezoidal de madera
+const wood = new THREE.MeshStandardMaterial({ color: '#8a4a22', roughness: .75 });
+const tz = new THREE.Shape(); tz.moveTo(-0.36, 0); tz.lineTo(0.36, 0); tz.lineTo(0.13, BASE_H); tz.lineTo(-0.13, BASE_H); tz.closePath();
+const baseGeo = new THREE.ExtrudeGeometry(tz, { depth: 0.16, bevelEnabled: true, bevelThickness: 0.006, bevelSize: 0.006, bevelSegments: 2 });
+baseGeo.translate(0, 0, -0.08);
+const base = new THREE.Mesh(baseGeo, wood); base.castShadow = base.receiveShadow = true; scene.add(base);
+
+const board = new THREE.Group(); board.position.set(0, CY, 0); scene.add(board);
+const lensUV = { value: new THREE.Vector2(0.5, 0.5) }, lensRad = { value: LR / (2 * R) };
+const boardMat = new THREE.MeshStandardMaterial({ map: boardTex, roughness: .7 });
+boardMat.onBeforeCompile = sh => {
+  sh.uniforms.uLens = lensUV; sh.uniforms.uLensR = lensRad; sh.uniforms.uHidden = { value: hiddenTex };
+  sh.fragmentShader = 'uniform vec2 uLens;\nuniform float uLensR;\nuniform sampler2D uHidden;\n' + sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+  {
+    float dd = length(vMapUv - uLens);
+    float inside = 1.0 - smoothstep(uLensR - 0.0012, uLensR, dd);
+    float k = smoothstep(0.55, 0.90, texture2D(uHidden, vMapUv).r);
+    vec3 filt = mix(vec3(0.03, 0.0, 0.004), vec3(0.80, 0.045, 0.05), k);
+    diffuseColor.rgb = mix(diffuseColor.rgb, filt, inside);
+  }`);
+};
+const TH = 0.04;
+const face = new THREE.Mesh(new THREE.CircleGeometry(R, 128), boardMat); face.position.z = TH / 2; face.receiveShadow = true; board.add(face);
+const greenRim = new THREE.MeshStandardMaterial({ color: '#4f8f2f', roughness: .5 });
+const rim = new THREE.Mesh(new THREE.CylinderGeometry(R, R, TH, 128, 1, true), greenRim); rim.rotation.x = Math.PI / 2; rim.castShadow = true; board.add(rim);
+const lip = new THREE.Mesh(new THREE.TorusGeometry(R - 0.004, 0.009, 12, 160), greenRim); lip.position.z = TH / 2; board.add(lip);
+const backF = new THREE.Mesh(new THREE.CircleGeometry(R, 96), new THREE.MeshStandardMaterial({ color: '#8fbf63', roughness: .7 })); backF.position.z = -TH / 2; backF.rotation.y = Math.PI; board.add(backF);
+// divisiones en relieve (muy bajas, la lupa pasa por encima)
+const divMat = new THREE.MeshStandardMaterial({ color: '#3f7a2c', roughness: .5 });
+[0, 1].forEach(k => { [-1, 1].forEach(s => {
+  const len = R - DOOR_R - 0.02, bar = new THREE.Mesh(new THREE.BoxGeometry(k ? 0.009 : len, k ? len : 0.009, 0.003), divMat);
+  const mid = s * (DOOR_R + 0.02 + len / 2); bar.position.set(k ? 0 : mid, k ? mid : 0, TH / 2 + 0.0015); board.add(bar);
+}); });
+
+// ---------- Lupa giratoria ----------
+const arm = new THREE.Group(); arm.position.z = TH / 2 + 0.004; board.add(arm);
+const armMat = new THREE.MeshStandardMaterial({ color: '#f1ead6', roughness: .4 });
+const W2 = 0.07, OR = LR + 0.022, xa = L - Math.sqrt(OR * OR - W2 * W2), ta = Math.asin(W2 / OR);
+const armShape = new THREE.Shape();
+armShape.moveTo(DOOR_R + 0.03, -W2); armShape.lineTo(xa, -W2);
+armShape.absarc(L, 0, OR, -Math.PI + ta, Math.PI - ta, false);
+armShape.lineTo(DOOR_R + 0.03, W2); armShape.closePath();
+const win = new THREE.Path(); win.absarc(L, 0, LR, 0, Math.PI * 2, true); armShape.holes.push(win);
+const ex = { depth: 0.008, bevelEnabled: true, bevelThickness: 0.0015, bevelSize: 0.0015, bevelSegments: 2, curveSegments: 64 };
+const armMesh = new THREE.Mesh(new THREE.ExtrudeGeometry(armShape, ex), armMat); armMesh.castShadow = true; arm.add(armMesh);
+const collarS = new THREE.Shape(); collarS.absarc(0, 0, DOOR_R + 0.045, 0, Math.PI * 2, false);
+const ch = new THREE.Path(); ch.absarc(0, 0, DOOR_R + 0.004, 0, Math.PI * 2, true); collarS.holes.push(ch);
+const collar = new THREE.Mesh(new THREE.ExtrudeGeometry(collarS, ex), armMat); collar.castShadow = true; arm.add(collar);
+const glass = new THREE.Mesh(new THREE.CircleGeometry(LR + 0.002, 96), new THREE.MeshPhysicalMaterial({ color: '#ff2a2a', transparent: true, opacity: 0.16, roughness: 0.05, clearcoat: 1, depthWrite: false }));
+glass.position.set(L, 0, 0.005); arm.add(glass);
+const tabC = document.createElement('canvas'); tabC.width = 256; tabC.height = 128;
+{ const x = tabC.getContext('2d'); x.fillStyle = '#f1ead6'; x.fillRect(0, 0, 256, 128); x.fillStyle = DARK; x.font = '800 64px Poppins, sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('Gira', 128, 68); }
+const tabTex = new THREE.CanvasTexture(tabC); tabTex.colorSpace = THREE.SRGBColorSpace;
+const tab = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.05, 0.014), [armMat, armMat, armMat, armMat, new THREE.MeshStandardMaterial({ map: tabTex, roughness: .4 }), armMat]);
+tab.position.set(L + OR + 0.035, 0, 0.007); tab.castShadow = true; arm.add(tab);
+const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.035, 0.008), armMat); bridge.position.set(L + OR + 0.005, 0, 0.004); arm.add(bridge);
+
+// ---------- Puerta central ----------
+const dc = document.createElement('canvas'); dc.width = dc.height = 1024;
+{ const x = dc.getContext('2d');
+  const gr = x.createRadialGradient(400, 380, 60, 512, 512, 560); gr.addColorStop(0, '#4f8a35'); gr.addColorStop(1, '#2f5d1e');
+  x.fillStyle = gr; x.fillRect(0, 0, 1024, 1024);
+  x.strokeStyle = 'rgba(255,255,255,.25)'; x.lineWidth = 8; x.beginPath(); x.arc(512, 512, 470, 0, 7); x.stroke();
+  x.fillStyle = '#f4f8ea'; x.textAlign = 'center'; x.font = '800 78px Poppins, sans-serif';
+  const tl = wrap(x, DOOR_TITLE, 700); tl.forEach((l, i) => x.fillText(l, 512, 470 + i * 88 - (tl.length - 1) * 44));
+  x.globalAlpha = .8; x.font = '700 40px Poppins, sans-serif'; x.fillText('Toca para abrir', 512, 470 + (tl.length - 1) * 44 + 84);
+}
+const doorTex = new THREE.CanvasTexture(dc); doorTex.colorSpace = THREE.SRGBColorSpace; doorTex.anisotropy = 8;
+const DTH = 0.02;
+const doorPivot = new THREE.Group(); doorPivot.position.set(-DOOR_R, 0, TH / 2 + 0.002); board.add(doorPivot);
+const doorGrp = new THREE.Group(); doorGrp.position.x = DOOR_R; doorPivot.add(doorGrp);
+const doorFace = new THREE.Mesh(new THREE.CircleGeometry(DOOR_R - 0.002, 96), new THREE.MeshStandardMaterial({ map: doorTex, roughness: .5 }));
+doorFace.position.z = DTH; doorFace.castShadow = true;
+const doorEdge = new THREE.Mesh(new THREE.CylinderGeometry(DOOR_R - 0.002, DOOR_R - 0.002, DTH, 96, 1, true), new THREE.MeshStandardMaterial({ color: '#2a5419', roughness: .5 }));
+doorEdge.rotation.x = Math.PI / 2; doorEdge.position.z = DTH / 2; doorEdge.castShadow = true;
+const doorBack = new THREE.Mesh(new THREE.CircleGeometry(DOOR_R - 0.002, 96), new THREE.MeshStandardMaterial({ color: '#6c9e4a', roughness: .6 }));
+doorBack.rotation.y = Math.PI;
+const knob = new THREE.Mesh(new THREE.SphereGeometry(0.016, 20, 14), new THREE.MeshStandardMaterial({ color: '#e7d7a8', roughness: .3, metalness: .3 }));
+knob.position.set(DOOR_R - 0.04, 0, DTH + 0.012); knob.castShadow = true;
+doorGrp.add(doorFace, doorEdge, doorBack, knob);
+[-1, 1].forEach(s => { const h = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.05, 12), new THREE.MeshStandardMaterial({ color: '#c9ced3', metalness: .5, roughness: .3 })); h.position.set(0.004, s * 0.11, 0.008); doorPivot.add(h); });
+const doorParts = [doorFace, doorEdge, doorBack, knob];
+let doorOpen = 0, doorTarget = 0;
+function toggleDoor() { doorTarget = doorTarget ? 0 : 1; creak(doorTarget); }
+
+// ---------- Sonidos ----------
+let ac;
+const audio = () => (ac = ac || new (window.AudioContext || window.webkitAudioContext)());
+function ding(i) { try { const a = audio(); [0, 7].forEach((st, k) => { const o = a.createOscillator(), gn = a.createGain(), t = a.currentTime + k * 0.1; o.type = 'sine'; o.frequency.value = 440 * 2 ** ((st + i * 2) / 12); gn.gain.setValueAtTime(0, t); gn.gain.linearRampToValueAtTime(0.12, t + 0.02); gn.gain.exponentialRampToValueAtTime(0.001, t + 0.6); o.connect(gn).connect(a.destination); o.start(t); o.stop(t + 0.65); }); } catch (e) {} }
+function creak(open) { try { const a = audio(), o = a.createOscillator(), gn = a.createGain(), t = a.currentTime; o.type = 'triangle'; o.frequency.setValueAtTime(open ? 160 : 220, t); o.frequency.linearRampToValueAtTime(open ? 240 : 120, t + 0.3); gn.gain.setValueAtTime(0.05, t); gn.gain.exponentialRampToValueAtTime(0.001, t + 0.35); o.connect(gn).connect(a.destination); o.start(t); o.stop(t + 0.4); } catch (e) {} }
+
+// ---------- Estado / HUD ----------
+let armAngle = 90 * Math.PI / 180;
+const found = new Set();
+function renderChips() {}
+function setAngle(a) {
+  armAngle = Math.atan2(Math.sin(a), Math.cos(a));
+  arm.rotation.z = armAngle;
+  lensUV.value.set(0.5 + Math.cos(armAngle) * L / (2 * R), 0.5 + Math.sin(armAngle) * L / (2 * R));
+  STAGES.forEach((s, i) => {
+    const d = Math.abs(Math.atan2(Math.sin(armAngle - s.angle), Math.cos(armAngle - s.angle)));
+    if (d < 0.1 && !found.has(i)) { found.add(i); ding(i); renderChips(); }
+  });
+}
+
+// ---------- Interacción ----------
+const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
+const plane = new THREE.Plane();
+const armParts = [armMesh, collar, glass, tab, bridge];
+let drag = null, down = null;
+function setNDC(e) { const r = canvas.getBoundingClientRect(); ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1); ray.setFromCamera(ndc, camera); }
+function boardAngle() {
+  const n = new THREE.Vector3(0, 0, 1).applyQuaternion(board.quaternion);
+  plane.setFromNormalAndCoplanarPoint(n, board.localToWorld(new THREE.Vector3(0, 0, TH / 2)));
+  const hit = new THREE.Vector3(); if (!ray.ray.intersectPlane(plane, hit)) return null;
+  board.worldToLocal(hit); return Math.atan2(hit.y, hit.x);
+}
+function firstHit() { const h = ray.intersectObjects([...armParts, ...doorParts], false)[0]; return h ? h.object : null; }
+canvas.addEventListener('pointerdown', e => {
+  setNDC(e); const o = firstHit();
+  down = { x: e.clientX, y: e.clientY, o };
+  if (o && armParts.includes(o)) {
+    const a = boardAngle(); if (a === null) return;
+    drag = { offset: a - armAngle }; controls.enabled = false;
+    canvas.setPointerCapture(e.pointerId); canvas.style.cursor = 'grabbing';
+  }
+});
+canvas.addEventListener('pointermove', e => {
+  setNDC(e);
+  if (drag) { const a = boardAngle(); if (a !== null) setAngle(a - drag.offset); return; }
+  const o = firstHit(); canvas.style.cursor = !o ? 'default' : doorParts.includes(o) ? 'pointer' : 'grab';
+});
+canvas.addEventListener('pointerup', e => {
+  if (down && !drag && down.o && doorParts.includes(down.o) && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 6) toggleDoor();
+  down = null;
+  if (drag) { drag = null; controls.enabled = true; canvas.style.cursor = 'default'; }
+});
+canvas.addEventListener('pointercancel', () => { down = null; if (drag) { drag = null; controls.enabled = true; } });
+canvas.addEventListener('keydown', e => {
+  if (e.key === 'ArrowLeft') { setAngle(armAngle + 0.06); e.preventDefault(); }
+  if (e.key === 'ArrowRight') { setAngle(armAngle - 0.06); e.preventDefault(); }
+  if (e.key === 'Enter' || e.key === ' ') { toggleDoor(); e.preventDefault(); }
+});
+
+// ---------- Bucle ----------
+function resize() {
+  const w = innerWidth, h = innerHeight;
+  renderer.setSize(w, h, false); camera.aspect = w / h;
+  camera.fov = w / h < 0.8 ? 62 : 40; camera.updateProjectionMatrix();
+}
+addEventListener('resize', resize); resize();
+renderChips(); setAngle(armAngle);
+const clock = new THREE.Clock();
+const ease = t => t < .5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), 0.05);
+  doorOpen += Math.sign(doorTarget - doorOpen) * Math.min(Math.abs(doorTarget - doorOpen), dt * 1.8);
+  doorPivot.rotation.y = -ease(doorOpen) * 1.9;
+  controls.update(); renderer.render(scene, camera);
+});
+}
+</script>
+</body>
+</html>
