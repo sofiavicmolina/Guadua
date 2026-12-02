@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Rueda de la guadua</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
 /*
 VOICE: museo de ciencias naturales para niños, curioso y tranquilo.
@@ -38,6 +38,9 @@ button:focus-visible,#c:focus-visible{outline:3px solid var(--red);outline-offse
 .hud{justify-content:center}
 .pill.title{background:#dcefcb;color:#2f6b25;text-align:center;box-shadow:0 6px 20px rgba(30,70,20,.18);padding:12px 26px}
 .pill.title .sub{opacity:.85}
+.tour-btn{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);z-index:6;background:#f3ead6;color:#3b4a2c;font:300 clamp(16px,2.2vw,22px)/1.2 Poppins,sans-serif;padding:16px 30px;border-radius:18px;box-shadow:0 6px 20px rgba(40,30,10,.18);min-height:52px;white-space:nowrap;max-width:calc(100% - 32px)}
+.tour-btn:hover{background:#efe2c6}
+.tour-btn[hidden]{display:none}
 </style>
 </head>
 <body>
@@ -474,7 +477,7 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure
 const scene = new THREE.Scene();
 const BASE_H = 0.5, CY = BASE_H + R - 0.07;
 const camera = new THREE.PerspectiveCamera(40, 1, 0.05, 200);
-camera.position.set(2.3, 1.75, 3.6);
+camera.position.set(1.9, 1.65, 3.2);
 const controls = new OrbitControls(camera, canvas);
 controls.target.set(0, 0.95, 0.4); controls.enableDamping = true; controls.enablePan = false;
 controls.minDistance = 0.8; controls.maxDistance = 9; controls.maxPolarAngle = Math.PI * 0.49;
@@ -622,7 +625,7 @@ scene.add(sun);
   const signTex = new THREE.CanvasTexture(sc); signTex.colorSpace = THREE.SRGBColorSpace; signTex.anisotropy = 8;
   const woodM = new THREE.MeshStandardMaterial({ color: '#8a5a30', roughness: .8 });
   const faceM = new THREE.MeshStandardMaterial({ map: signTex, roughness: .7 });
-  const sign = new THREE.Group(); sign.position.set(-1.55, 0, 0.35); sign.rotation.y = 0.35;
+  const sign = new THREE.Group(); sign.position.set(-0.98, 0, 0.02); sign.rotation.y = 0;
   const post = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.62, 0.08), woodM); post.position.y = 0.81; post.castShadow = post.receiveShadow = true;
   const board = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.045), [woodM, woodM, woodM, woodM, faceM, woodM]);
   board.position.set(0, 1.42, 0.065); board.castShadow = board.receiveShadow = true;
@@ -777,9 +780,92 @@ canvas.addEventListener('keydown', e => {
 function resize() {
   const w = innerWidth, h = innerHeight;
   renderer.setSize(w, h, false); camera.aspect = w / h;
-  camera.fov = w / h < 0.8 ? 62 : 40; camera.updateProjectionMatrix();
+  camera.fov = w / h < 0.8 ? 66 : 50; camera.updateProjectionMatrix();
 }
 addEventListener('resize', resize); resize();
+
+// ---------- Recorrido en primera persona (sin zoom: la cámara camina, se detiene y solo gira la mirada) ----------
+const V3 = THREE.Vector3;
+const fadeEl = document.createElement('div');
+fadeEl.style.cssText = 'position:fixed;inset:0;background:#0d140a;pointer-events:none;opacity:0;z-index:5';
+document.body.appendChild(fadeEl);
+function buildHand() {
+  const skin = new THREE.MeshStandardMaterial({ color: '#c98b66', roughness: .6 });
+  const sleeveM = new THREE.MeshStandardMaterial({ color: '#3f7a2c', roughness: .8 });
+  const cap = (r, l) => new THREE.CapsuleGeometry(r, l, 6, 10).rotateX(Math.PI / 2);
+  const h = new THREE.Group(); // origen en la punta del índice; el dedo apunta hacia -z
+  const add = (geo, mat, x, y, z, rx = 0, ry = 0) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.rotation.set(rx, ry, 0); m.castShadow = true; h.add(m); return m; };
+  add(cap(0.0085, 0.055), skin, 0, 0, 0.036);
+  add(new THREE.BoxGeometry(0.08, 0.03, 0.085), skin, 0.024, -0.006, 0.11);
+  [0.021, 0.04, 0.057].forEach((x, i) => add(cap(0.0085, 0.022), skin, x, -0.016, 0.072 + i * 0.004, 0.9));
+  add(cap(0.01, 0.034), skin, -0.022, -0.01, 0.092, 0.2, 0.7);
+  add(new THREE.CylinderGeometry(0.029, 0.034, 0.32, 14).rotateX(Math.PI / 2), skin, 0.024, -0.012, 0.31);
+  add(new THREE.CylinderGeometry(0.044, 0.05, 0.42, 16).rotateX(Math.PI / 2), sleeveM, 0.024, -0.012, 0.66);
+  return h;
+}
+const hand = buildHand(); hand.visible = false; // el brazo no se muestra en la escena
+const T = { t: 0, on: false, doorDone: false };
+const sm = t => t <= 0 ? 0 : t >= 1 ? 1 : t * t * t * (t * (t * 6 - 15) + 10); // smootherstep
+const seg = (t, a, b) => sm((t - a) / (b - a));
+const W_START = new V3(-9, 1.6, 1.55), STAND = new V3(0.3, 1.56, 1.35), CENTER = new V3(0, CY, 0.03);
+const curLook = new V3(), tmp = new V3();
+const wp = o => { board.updateMatrixWorld(true); return o.getWorldPosition(new V3()); };
+const camBasis = () => { const r = new V3(), u = new V3(), f = new V3(); camera.matrixWorld.extractBasis(r, u, f); return { r, u, f: f.negate() }; };
+const MOVES = [[11, 12.8, 90, 135], [14.6, 16.4, 135, 45], [18.2, 20, 45, -45], [21.8, 23.6, -45, -135]];
+const tourBtn = document.createElement('button');
+tourBtn.className = 'tour-btn'; tourBtn.type = 'button'; tourBtn.textContent = 'Ver recorrido en primera persona';
+document.body.appendChild(tourBtn);
+let knobPos = null;
+function startTour() {
+  T.t = -0.7; T.on = true; T.doorDone = false; knobPos = null;
+  controls.enabled = false; tourBtn.hidden = true;
+}
+function endTour() {
+  if (!T.on) return;
+  T.on = false; hand.visible = false; fadeEl.style.opacity = 0;
+  controls.target.copy(curLook); controls.enabled = true; tourBtn.hidden = false;
+}
+tourBtn.addEventListener('click', startTour);
+canvas.addEventListener('pointerdown', () => { if (T.on && T.t > 0.5) endTour(); }, { capture: true });
+addEventListener('keydown', e => { if (e.key === 'Escape') endTour(); });
+function tourStep(dt) {
+  const t = (T.t += dt);
+  if (t < 0) { fadeEl.style.opacity = String(seg(t, -0.7, 0)); return; }  // fundido a negro desde la vista actual
+  if (t - dt < 0) { // corte en negro: se reinicia la rueda y la cámara se ubica al inicio del sendero
+    if (doorTarget) toggleDoor(); doorOpen = 0; setAngle(Math.PI / 2);
+    camera.position.copy(W_START); curLook.copy(W_START).add(new V3(5, -0.3, 0)); camera.lookAt(curLook);
+  }
+  fadeEl.style.opacity = String(1 - seg(t, 0.1, 1.6));
+  // posición: una sola caminata suave hasta quedar de pie frente a la rueda; luego la cámara no se mueve
+  camera.position.lerpVectors(W_START, STAND, seg(t, 0, 9));
+  // mirada: objetivo suave (solo giro de cabeza, sin acercamientos)
+  const lens = wp(glass);
+  let dLook;
+  if (t < 9) dLook = camera.position.clone().add(new V3(5, -0.35, -0.1)).lerp(CENTER, seg(t, 4.5, 9));
+  else if (t < 10.6 || t >= 24.2) dLook = CENTER;
+  else dLook = CENTER.clone().lerp(lens, 0.45);
+  curLook.lerp(dLook, 1 - Math.exp(-dt * (t < 9 ? 6 : 1.6)));
+  camera.lookAt(curLook);
+  for (const [a, b, d0, d1] of MOVES) if (t >= a && t <= b + 0.1) setAngle((d0 + (d1 - d0) * seg(t, a, b)) * Math.PI / 180);
+  if (!T.doorDone && t >= 24.8) { T.doorDone = true; if (!doorTarget) toggleDoor(); }
+  // mano
+  const { r, u, f: fw } = camBasis();
+  const rest = camera.position.clone().addScaledVector(fw, 0.35).addScaledVector(r, 0.3).addScaledVector(u, -0.55);
+  if (!knobPos && t >= 23.6) knobPos = wp(knob);
+  if (t >= 9.4 && t < 27.6) {
+    hand.visible = true;
+    let target, reach;
+    const tabP = wp(tab);
+    if (t < 23.8) { target = tabP; reach = seg(t, 9.4, 10.9); }
+    else if (t < 25.8) { target = tabP.clone().lerp(knobPos, seg(t, 23.8, 24.7)); reach = 1; }
+    else { target = knobPos; reach = 1 - seg(t, 25.8, 27.5); }
+    const from = camera.position.clone().addScaledVector(r, 0.24).addScaledVector(u, -0.34);
+    const tip = target.clone().add(tmp.copy(from).sub(target).normalize().multiplyScalar(0.014));
+    hand.position.lerpVectors(rest, tip, reach);
+    hand.lookAt(hand.position.clone().add(from.clone().sub(target)));
+  } else hand.visible = false;
+  if (t > 32) endTour();
+}
 renderChips(); setAngle(armAngle);
 const clock = new THREE.Clock();
 const ease = t => t < .5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
@@ -787,7 +873,8 @@ renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.05);
   doorOpen += Math.sign(doorTarget - doorOpen) * Math.min(Math.abs(doorTarget - doorOpen), dt * 1.8);
   doorPivot.rotation.y = -ease(doorOpen) * 1.9;
-  controls.update(); renderer.render(scene, camera);
+  if (T.on) tourStep(dt); else controls.update();
+  renderer.render(scene, camera);
 });
 }
 </script>
